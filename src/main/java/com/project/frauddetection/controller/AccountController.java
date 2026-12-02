@@ -16,29 +16,32 @@ public class AccountController {
     @Autowired
     private AccountRepository accountRepository;
 
-    // TEST
-    @GetMapping("/test")
-    public String test() {
-        return "Account API working!";
+    // GET ACCOUNT BY ID
+    @PreAuthorize("hasRole('ADMIN') or hasRole('ANALYST')")
+    @GetMapping("/{id}")
+    public Account getAccountById(@PathVariable Long id) {
+        return accountRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Account not found"));
     }
 
-    //  ADD ACCOUNT
+    // ADD ACCOUNT - ADMIN ONLY
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/add")
     public Account addAccount(@RequestBody Account account) {
-        account.setRiskScore(0); 
+        account.setRiskScore(0);
         account.setCreatedAt(LocalDateTime.now());
+
         return accountRepository.save(account);
     }
-    
+
+    // UNBLOCK ACCOUNT - ADMIN ONLY
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/unblock/{id}")
     public String unblock(@PathVariable Long id) {
-
-        Account account = accountRepository.findById(id).orElseThrow();
+        Account account = accountRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Account not found"));
 
         account.setStatus("ACTIVE");
-
         accountRepository.save(account);
 
         return "Account unblocked successfully";

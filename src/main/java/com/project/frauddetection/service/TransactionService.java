@@ -1,3 +1,4 @@
+
 package com.project.frauddetection.service;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,22 +42,9 @@ public class TransactionService {
 
     public RiskResponse processTransaction(Transaction txn) {
 
-        logger.info("Processing transaction from account {}",
-                txn.getFromAccount().getAccountId());
-
-        // Set timestamp
-        txn.setTimestamp(LocalDateTime.now());
-
-        // Save transaction
-        transactionRepository.save(txn);
-        logger.info("Transaction saved successfully");
-
-        // Get account ID
         Long accountId = txn.getFromAccount().getAccountId();
 
-        // Fetch transactions
-        List<Transaction> transactions =
-                transactionRepository.findByFromAccount_AccountId(accountId);
+        logger.info("Processing transaction from account {}", accountId);
 
         // Fetch account
         Account account = accountRepository.findById(accountId).orElse(null);
@@ -66,7 +54,32 @@ public class TransactionService {
             throw new RuntimeException("Account not found");
         }
 
-        //int accountAgeDays = 10;
+        // Check whether the account is blocked
+        if ("BLOCKED".equalsIgnoreCase(account.getStatus())) {
+            logger.warn("Transaction rejected. Account {} is BLOCKED", accountId);
+            throw new RuntimeException("Transaction rejected: Account is blocked");
+        }
+
+        // Set transaction timestamp
+        txn.setTimestamp(LocalDateTime.now());
+
+        // Fetch previous transactions BEFORE saving the current transaction
+        List<Transaction> transactions =
+                transactionRepository.findByFromAccount_AccountId(accountId);
+
+        // Fetch previous transactions associated with the IP
+        List<Transaction> sameIpTransactions =
+                transactionRepository.findByIpAddress(txn.getIpAddress());
+
+        // Fetch previous transactions associated with the device
+        List<Transaction> sameDeviceTransactions =
+                transactionRepository.findByDeviceId(txn.getDeviceId());
+
+        // Save transaction
+        transactionRepository.save(txn);
+        logger.info("Transaction saved successfully");
+
+        // Calculate account age
         int accountAgeDays = (int) java.time.temporal.ChronoUnit.DAYS.between(
                 account.getCreatedAt(),
                 LocalDateTime.now()
@@ -74,20 +87,21 @@ public class TransactionService {
 
         // Base risk calculation
         RiskResponse response =
-                fraudDetectionService.calculateRiskWithReasons(transactions, accountAgeDays);
+                fraudDetectionService.calculateRiskWithReasons(
+                        transactions, accountAgeDays);
 
         int risk = response.getRisk();
         List<String> reasons = response.getReasons();
 
         logger.info("Initial risk calculated: {}", risk);
-        
-     // High transaction amount detection
+
+        // High transaction amount detection
         if (txn.getAmount() > 50000) {
             risk += 30;
             reasons.add("High transaction amount");
         }
-        
-     // Compare with customer's historical average transaction amount
+
+        // Compare with customer's historical average transaction amount
         double averageAmount = transactions.stream()
                 .mapToDouble(Transaction::getAmount)
                 .average()
@@ -98,11 +112,7 @@ public class TransactionService {
             reasons.add("Transaction amount significantly higher than average");
         }
 
-        // IP-based detection
-        List<Transaction> sameIpTransactions =
-                transactionRepository.findByIpAddress(txn.getIpAddress());
-        
-     // New IP detection
+        // New IP detection
         boolean newIp = transactions.stream()
                 .filter(t -> t.getIpAddress() != null)
                 .noneMatch(t -> t.getIpAddress().equals(txn.getIpAddress()));
@@ -112,25 +122,23 @@ public class TransactionService {
             reasons.add("New IP address detected");
         }
 
+        // Repeated IP detection
         if (sameIpTransactions.size() > 5) {
             risk += 40;
             reasons.add("Same IP used across accounts");
         }
 
-        //  Device-based detection
-        List<Transaction> sameDeviceTransactions =
-                transactionRepository.findByDeviceId(txn.getDeviceId());
-        
-     // New device detection
+        // New device detection
         boolean newDevice = transactions.stream()
-        	    .filter(t -> t.getDeviceId() != null)
-        	    .noneMatch(t -> t.getDeviceId().equals(txn.getDeviceId()));
+                .filter(t -> t.getDeviceId() != null)
+                .noneMatch(t -> t.getDeviceId().equals(txn.getDeviceId()));
 
         if (newDevice) {
             risk += 15;
             reasons.add("New device detected");
         }
 
+        // Repeated device detection
         if (sameDeviceTransactions.size() > 5) {
             risk += 40;
             reasons.add("Same device used across accounts");
@@ -139,10 +147,10 @@ public class TransactionService {
         logger.info("Final risk after checks: {}", risk);
         logger.info("Reasons: {}", reasons);
 
-        // Update account
+        // Update account risk score
         account.setRiskScore(risk);
 
-        //  Alert creation
+        // Generate alert and block account if risk exceeds threshold
         if (risk > threshold) {
 
             account.setStatus("BLOCKED");
@@ -159,12 +167,12 @@ public class TransactionService {
                     account.getAccountId(), risk);
         }
 
-        // Save account
+        // Save account changes
         accountRepository.save(account);
 
         logger.info("Transaction processing completed for account {}", accountId);
 
-        // Return response
+        // Return risk response
         return new RiskResponse(risk, reasons);
     }
 }
