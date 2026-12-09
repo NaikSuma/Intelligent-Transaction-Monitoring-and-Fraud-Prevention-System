@@ -1,6 +1,10 @@
+
 package com.project.frauddetection.model;
 
-import lombok.*;
+import lombok.Data;
+import lombok.AllArgsConstructor;
+import lombok.NoArgsConstructor;
+
 import java.util.List;
 
 @Data
@@ -9,5 +13,6 @@ import java.util.List;
 public class RiskResponse {
 
     private int risk;
+
     private List<String> reasons;
 }

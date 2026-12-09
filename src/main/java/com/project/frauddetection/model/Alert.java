@@ -1,13 +1,19 @@
+
 package com.project.frauddetection.model;
 
 import jakarta.persistence.*;
-import lombok.*;
+import jakarta.validation.constraints.NotBlank;
+
+import lombok.Getter;
+import lombok.Setter;
+import lombok.NoArgsConstructor;
+
 import java.time.LocalDateTime;
 
 @Entity
-@Data
+@Getter
+@Setter
 @NoArgsConstructor
-@AllArgsConstructor
 public class Alert {
 
     @Id
@@ -18,6 +24,7 @@ public class Alert {
 
     private int riskScore;
 
+    @NotBlank
     private String reason;
 
     private LocalDateTime timestamp;
