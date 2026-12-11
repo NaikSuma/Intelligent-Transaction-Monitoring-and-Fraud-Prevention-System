@@ -1,3 +1,4 @@
+
 package com.project.frauddetection.service;
 
 import org.springframework.stereotype.Service;
@@ -22,16 +23,18 @@ public class FraudDetectionService {
     private static final int RAPID_TRANSACTION_RISK = 30;
     private static final int NEW_ACCOUNT_RISK = 20;
 
-    public RiskResponse calculateRiskWithReasons(List<Transaction> transactions,
-                                                 int accountAgeDays) {
+    public RiskResponse calculateRiskWithReasons(
+            List<Transaction> transactions,
+            int accountAgeDays) {
 
         int risk = 0;
         List<String> reasons = new ArrayList<>();
 
-        // Sort latest transactions first
-        transactions.sort(
-                Comparator.comparing(Transaction::getTimestamp).reversed()
-        );
+        // Sort a copy of transactions, latest first
+        List<Transaction> sortedTransactions = transactions.stream()
+                .filter(t -> t.getTimestamp() != null)
+                .sorted(Comparator.comparing(Transaction::getTimestamp).reversed())
+                .toList();
 
         // Rule 1: High transaction frequency
         if (transactions.size() > HIGH_FREQUENCY_LIMIT) {
@@ -40,11 +43,11 @@ public class FraudDetectionService {
         }
 
         // Rule 2: Rapid consecutive transactions
-        if (transactions.size() > 1) {
+        if (sortedTransactions.size() > 1) {
 
             long minutes = Duration.between(
-                    transactions.get(1).getTimestamp(),
-                    transactions.get(0).getTimestamp()
+                    sortedTransactions.get(1).getTimestamp(),
+                    sortedTransactions.get(0).getTimestamp()
             ).toMinutes();
 
             if (minutes < RAPID_TRANSACTION_MINUTES) {
