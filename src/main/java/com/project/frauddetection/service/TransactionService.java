@@ -1,14 +1,15 @@
 
 package com.project.frauddetection.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.project.frauddetection.model.Transaction;
 import com.project.frauddetection.model.Account;
 import com.project.frauddetection.model.RiskResponse;
 import com.project.frauddetection.model.Alert;
+
 import com.project.frauddetection.repository.TransactionRepository;
 import com.project.frauddetection.repository.AccountRepository;
 import com.project.frauddetection.repository.AlertRepository;
@@ -17,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Service
@@ -25,67 +27,75 @@ public class TransactionService {
     private static final Logger logger =
             LoggerFactory.getLogger(TransactionService.class);
 
+    private final TransactionRepository transactionRepository;
+    private final AccountRepository accountRepository;
+    private final AlertRepository alertRepository;
+    private final FraudDetectionService fraudDetectionService;
+
     @Value("${fraud.threshold}")
     private int threshold;
 
-    @Autowired
-    private TransactionRepository transactionRepository;
+    // Constructor injection
+    public TransactionService(
+            TransactionRepository transactionRepository,
+            AccountRepository accountRepository,
+            AlertRepository alertRepository,
+            FraudDetectionService fraudDetectionService) {
 
-    @Autowired
-    private AccountRepository accountRepository;
+        this.transactionRepository = transactionRepository;
+        this.accountRepository = accountRepository;
+        this.alertRepository = alertRepository;
+        this.fraudDetectionService = fraudDetectionService;
+    }
 
-    @Autowired
-    private AlertRepository alertRepository;
-
-    @Autowired
-    private FraudDetectionService fraudDetectionService;
-
+    @Transactional
     public RiskResponse processTransaction(Transaction txn) {
+
+        // Validate sender account
+        if (txn.getFromAccount() == null ||
+                txn.getFromAccount().getAccountId() == null) {
+            throw new IllegalArgumentException("Sender account is required");
+        }
 
         Long accountId = txn.getFromAccount().getAccountId();
 
         logger.info("Processing transaction from account {}", accountId);
 
         // Fetch account
-        Account account = accountRepository.findById(accountId).orElse(null);
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new RuntimeException("Account not found"));
 
-        if (account == null) {
-            logger.error("Account not found for ID {}", accountId);
-            throw new RuntimeException("Account not found");
-        }
-
-        // Check whether the account is blocked
+        // Check whether account is blocked
         if ("BLOCKED".equalsIgnoreCase(account.getStatus())) {
             logger.warn("Transaction rejected. Account {} is BLOCKED", accountId);
             throw new RuntimeException("Transaction rejected: Account is blocked");
         }
 
+        // Validate account creation date
+        if (account.getCreatedAt() == null) {
+            throw new IllegalStateException("Account creation date is missing");
+        }
+
         // Set transaction timestamp
         txn.setTimestamp(LocalDateTime.now());
 
-        // Fetch previous transactions BEFORE saving the current transaction
+        // Fetch previous transactions before saving current transaction
         List<Transaction> transactions =
                 transactionRepository.findByFromAccount_AccountId(accountId);
 
-        // Fetch previous transactions associated with the IP
         List<Transaction> sameIpTransactions =
                 transactionRepository.findByIpAddress(txn.getIpAddress());
 
-        // Fetch previous transactions associated with the device
         List<Transaction> sameDeviceTransactions =
                 transactionRepository.findByDeviceId(txn.getDeviceId());
 
-        // Save transaction
-        transactionRepository.save(txn);
-        logger.info("Transaction saved successfully");
-
         // Calculate account age
-        int accountAgeDays = (int) java.time.temporal.ChronoUnit.DAYS.between(
+        int accountAgeDays = (int) ChronoUnit.DAYS.between(
                 account.getCreatedAt(),
                 LocalDateTime.now()
         );
 
-        // Base risk calculation
+        // Calculate base risk
         RiskResponse response =
                 fraudDetectionService.calculateRiskWithReasons(
                         transactions, accountAgeDays);
@@ -93,15 +103,13 @@ public class TransactionService {
         int risk = response.getRisk();
         List<String> reasons = response.getReasons();
 
-        logger.info("Initial risk calculated: {}", risk);
-
         // High transaction amount detection
         if (txn.getAmount() > 50000) {
             risk += 30;
             reasons.add("High transaction amount");
         }
 
-        // Compare with customer's historical average transaction amount
+        // Compare with historical average transaction amount
         double averageAmount = transactions.stream()
                 .mapToDouble(Transaction::getAmount)
                 .average()
@@ -144,8 +152,14 @@ public class TransactionService {
             reasons.add("Same device used across accounts");
         }
 
-        logger.info("Final risk after checks: {}", risk);
-        logger.info("Reasons: {}", reasons);
+        // Keep risk score within 0-100
+        risk = Math.min(risk, 100);
+
+        logger.info("Final risk score: {}", risk);
+        logger.info("Risk reasons: {}", reasons);
+
+        // Save transaction
+        transactionRepository.save(txn);
 
         // Update account risk score
         account.setRiskScore(risk);
@@ -172,7 +186,6 @@ public class TransactionService {
 
         logger.info("Transaction processing completed for account {}", accountId);
 
-        // Return risk response
         return new RiskResponse(risk, reasons);
     }
 }
