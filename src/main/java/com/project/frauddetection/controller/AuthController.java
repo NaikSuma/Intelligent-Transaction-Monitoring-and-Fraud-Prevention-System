@@ -9,7 +9,6 @@ import com.project.frauddetection.repository.UserRepository;
 import com.project.frauddetection.security.JwtUtil;
 
 import jakarta.validation.Valid;
-
 import io.jsonwebtoken.Claims;
 
 @RestController
@@ -18,30 +17,35 @@ public class AuthController {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtUtil jwtUtil;
 
     // Constructor injection
     public AuthController(
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            JwtUtil jwtUtil) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtUtil = jwtUtil;
     }
 
     // USER REGISTRATION
     @PostMapping("/register")
     public String register(@Valid @RequestBody User user) {
 
+        // Check whether username already exists
         if (userRepository.findByUsername(user.getUsername()) != null) {
             return "Username already exists";
         }
 
-        // Encrypt password
+        // Encrypt password using BCrypt
         user.setPassword(passwordEncoder.encode(user.getPassword()));
 
-        // Assign default role to prevent privilege escalation
+        // Assign default role
         user.setRole("CUSTOMER");
 
+        // Save user
         userRepository.save(user);
 
         return "User registered successfully";
@@ -51,6 +55,7 @@ public class AuthController {
     @PostMapping("/login")
     public String login(@RequestBody User user) {
 
+        // Find user by username
         User existingUser =
                 userRepository.findByUsername(user.getUsername());
 
@@ -67,7 +72,7 @@ public class AuthController {
         }
 
         // Generate JWT token
-        String token = JwtUtil.generateToken(
+        String token = jwtUtil.generateToken(
                 existingUser.getUsername(),
                 existingUser.getRole()
         );
@@ -80,9 +85,17 @@ public class AuthController {
     public String secureEndpoint(
             @RequestHeader("Authorization") String token) {
 
-        token = token.replace("Bearer ", "");
+        // Check Bearer token
+        if (token == null || !token.startsWith("Bearer ")) {
+            throw new IllegalArgumentException(
+                    "Bearer token is required");
+        }
 
-        Claims claims = JwtUtil.validateToken(token);
+        // Extract JWT token
+        token = token.substring(7);
+
+        // Validate JWT token
+        Claims claims = jwtUtil.validateToken(token);
 
         return "Hello " + claims.getSubject()
                 + ", Role: " + claims.get("role");
